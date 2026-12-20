@@ -1,0 +1,149 @@
+{
+  "verdict": "ALLOW",
+  "risk_score": 0,
+  "confidence": "high",
+  "observed_utc": "2026-12-20T10:16:19+00:00",
+  "ruleset_version": "2.0.0",
+  "reason_codes": [],
+  "reasons": [],
+  "evidence_gaps": [],
+  "checks": {
+    "rdap": {
+      "domain": "stripe.com",
+      "registered": true,
+      "registration_status": "registered",
+      "registrar": "SafeNames Ltd.",
+      "created_utc": "1995-09-12T04:00:00+00:00",
+      "expires_utc": "2027-09-11T04:00:00+00:00",
+      "updated_utc": "2025-10-01T01:39:51+00:00",
+      "age_days": 11422,
+      "age_years": 31.3,
+      "days_until_expiry": 264,
+      "nameservers": [
+        "NS-1087.AWSDNS-07.ORG",
+        "NS-1882.AWSDNS-43.CO.UK",
+        "NS-423.AWSDNS-52.COM",
+        "NS-705.AWSDNS-24.NET"
+      ],
+      "rdap_identity_verified": true,
+      "expiration_evidence": {
+        "registrar": {
+          "status": "missing",
+          "date_utc": null
+        },
+        "registry": {
+          "status": "reported",
+          "date_utc": "2027-09-11T04:00:00+00:00"
+        }
+      },
+      "status_flags": [
+        "client delete prohibited",
+        "client transfer prohibited",
+        "client update prohibited",
+        "server delete prohibited",
+        "server transfer prohibited",
+        "server update prohibited"
+      ],
+      "source": "RDAP",
+      "observed_at": "2026-12-20T10:15:43+00:00"
+    },
+    "dns_tls": {
+      "has_public_address": true,
+      "public_address_count": 3,
+      "non_public_address_blocked": false,
+      "has_mx": true,
+      "mx_count": 5,
+      "has_spf": true,
+      "dmarc_policy": "reject",
+      "tls": {
+        "status": "verified",
+        "issuer": "DigiCert, Inc.",
+        "expires": "May  9 23:59:59 2027 GMT",
+        "tls_version": "TLSv1.3"
+      }
+    },
+    "wayback_hijack": {
+      "status": "consistent",
+      "first_seen_year": 1996,
+      "last_seen_year": 2023
+    },
+    "bec_lookalike": {
+      "status": "not_checked",
+      "known_vendor_count": 0,
+      "matches": []
+    },
+    "vat": null,
+    "iban": null,
+    "country_mismatch": null,
+    "gleif_lei": {
+      "status": "found_by_name",
+      "source": "GLEIF",
+      "lei": "894500EDC64T52PGFL08",
+      "legal_name": "STRIPE",
+      "jurisdiction": "BE",
+      "entity_status": "ACTIVE",
+      "registration_status": "ISSUED",
+      "exact_name_match": true,
+      "candidate_count": 10
+    },
+    "sanctions": {
+      "status": "no_match",
+      "query_normalized": "stripe inc",
+      "match_count": 0,
+      "matches": [],
+      "lists_checked": [
+        {
+          "list_id": "US_OFAC_SDN",
+          "label": "US Treasury OFAC SDN",
+          "published_date": "2026-12-18",
+          "fetched_utc": "2026-12-20T07:54:24+00:00",
+          "age_hours": 2.37,
+          "record_count": 19635,
+          "sha256_prefix": "85678d080394baa0",
+          "stale": false
+        },
+        {
+          "list_id": "UK_FCDO",
+          "label": "UK FCDO Sanctions List",
+          "published_date": "2026-12-17",
+          "fetched_utc": "2026-12-20T07:54:24+00:00",
+          "age_hours": 2.37,
+          "record_count": 6479,
+          "sha256_prefix": "414fc0ca0920d9c8",
+          "stale": false
+        },
+        {
+          "list_id": "UN_SC",
+          "label": "UN Security Council Consolidated List",
+          "published_date": "2026-12-20",
+          "fetched_utc": "2026-12-20T07:54:24+00:00",
+          "age_hours": 2.37,
+          "record_count": 1008,
+          "sha256_prefix": "0469c9fccb72ab53",
+          "stale": false
+        }
+      ],
+      "stale_lists": [],
+      "disclaimer": "Automated sanctions name screening requires human review before acting. A name match alone does not establish entity identity."
+    }
+  },
+  "disclaimer": "Decision-support risk signal only, not legal, AML, or compliance advice; review sanctions hits manually.",
+  "signed_receipt": {
+    "receipt_id": "rcpt_6b0190e6c6e5c9c4aab2b745",
+    "issuer": "https://global-transit-authority.org",
+    "ruleset_version": "2.0.0",
+    "issued_at_utc": "2026-12-20T10:16:19+00:00",
+    "mode": "trial",
+    "verdict": "ALLOW",
+    "risk_score": 0,
+    "confidence": "high",
+    "reason_codes": [],
+    "evidence_gaps": [],
+    "inputs_fingerprint_sha256": "839614abdcb3d27ab6a4a220c0c53daf3a32af9beb7bbfc88c6945224b9397ca",
+    "payload_sha256": "ea06adaf796270026d921edb5bf18331e0dfd7a6d9e8101fec647f55d42d5cbe",
+    "kid": "rl-ed25519-fcef48019bc9",
+    "alg": "Ed25519",
+    "signature_b64": "uGD4kwm5PiI8E/qs7IW0xAyBdxwtDhjcHki9K7ZmusshIRRuZqW8kMgPGPc++cscGNbRLmXI2B8BA1dWvIPIAw==",
+    "verify_url": "https://global-transit-authority.org/.well-known/registrylens-signing-key.json"
+  }
+}
