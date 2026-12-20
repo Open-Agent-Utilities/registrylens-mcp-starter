@@ -41,6 +41,15 @@ python example.py
 
 Optional: set `OPEN_AGENTS_API_KEY` in your environment to use a paid or self-serve Bearer key for higher limits and account-scoped tools.
 
+## 4. n8n Workflow (Ready to Import)
+
+Import [`n8n/registrylens-pre-payment-slack-gate.json`](n8n/registrylens-pre-payment-slack-gate.json) into n8n (**Workflows -> Import from File**) to run a pre-payment counterparty Slack gate:
+
+1. Receives vendor domain, legal name, invoice amount, and optional VAT/IBAN via Webhook.
+2. Calls `rl_verify_counterparty` on `https://global-transit-authority.org/mcp` (keyless trial works out of the box; 15 calls/IP/UTC-day).
+3. Evaluates `verdict`, `risk_score`, and Ed25519 receipt ID, then routes Hold/Review or Clear verdicts to Slack.
+4. For higher volume, mint a free Bearer key via `POST https://global-transit-authority.org/keys/self-serve` and add an `Authorization: Bearer YOUR_KEY` header in the HTTP Request node.
+
 ## Verified Live Output (2026-12-20)
 
 Captured live from `rl_verify_counterparty` via `python example.py` (full payload in [`sample_output.json`](sample_output.json)):
@@ -70,3 +79,4 @@ Captured live from `rl_verify_counterparty` via `python example.py` (full payloa
 - `.cursor/mcp.json` - Cursor Streamable HTTP MCP configuration
 - `example.py` - Minimal Python `httpx` client for `https://global-transit-authority.org/mcp`
 - `sample_output.json` - Full live JSON response captured on 2026-12-20
+- `n8n/registrylens-pre-payment-slack-gate.json` - Ready-to-import n8n pre-payment Slack gate workflow

@@ -1,0 +1,317 @@
+{
+  "name": "RegistryLens Pre-Payment Counterparty Slack Gate",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## RegistryLens Pre-Payment Counterparty Slack Gate\n\nVerify any vendor domain before releasing an invoice payout. Calls RegistryLens (`rl_verify_counterparty`) for RDAP domain age, DNS/SPF/DMARC/TLS, sanctions, VAT/IBAN checks, and an Ed25519 signed receipt, then routes to a Hold or Clear message in Slack.\n\n### 1-Minute Setup\n1. Import this workflow into n8n.\n2. **Keyless trial works immediately:** `https://global-transit-authority.org/mcp` gives 15 free calls per IP per UTC day with no API key.\n3. **Higher volume (optional):** Mint a free Bearer key with `POST https://global-transit-authority.org/keys/self-serve` (or use a paid key) and add header `Authorization: Bearer YOUR_KEY` in the **Verify Counterparty (RegistryLens)** node.\n4. Connect your Slack credential in the two Slack nodes and set your `#ap-approvals` channel.\n5. Send a POST request to the Webhook URL with `{ \"vendor_domain\": \"stripe.com\", \"legal_name\": \"Stripe\", \"invoice_amount\": 14500, \"currency\": \"EUR\" }`.",
+        "height": 360,
+        "width": 440,
+        "color": 4
+      },
+      "id": "rl-sticky-overview",
+      "name": "Overview and Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -460,
+        -140
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### Pipeline Flow\n1. **Invoice Webhook** receives vendor details.\n2. **Verify Counterparty** calls RegistryLens Streamable HTTP `/mcp`.\n3. **Evaluate Payment Risk** parses the JSON-RPC response and receipt ID.\n4. **Hold or Review Required?** splits high-risk or non-ALLOW verdicts from clean payouts.",
+        "height": 180,
+        "width": 680,
+        "color": 6
+      },
+      "id": "rl-sticky-flow",
+      "name": "Workflow Notes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        40,
+        -240
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "registrylens-payment-gate",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "id": "rl-webhook",
+      "name": "Invoice Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        40,
+        40
+      ],
+      "webhookId": "registrylens-payment-gate"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "assign-domain",
+              "name": "vendor_domain",
+              "value": "={{ $json.body?.vendor_domain || $json.vendor_domain || 'stripe.com' }}",
+              "type": "string"
+            },
+            {
+              "id": "assign-legal-name",
+              "name": "legal_name",
+              "value": "={{ $json.body?.legal_name || $json.legal_name || 'Stripe' }}",
+              "type": "string"
+            },
+            {
+              "id": "assign-amount",
+              "name": "invoice_amount",
+              "value": "={{ $json.body?.invoice_amount || $json.invoice_amount || 0 }}",
+              "type": "number"
+            },
+            {
+              "id": "assign-currency",
+              "name": "currency",
+              "value": "={{ $json.body?.currency || $json.currency || 'EUR' }}",
+              "type": "string"
+            },
+            {
+              "id": "assign-vat",
+              "name": "vat",
+              "value": "={{ $json.body?.vat || $json.vat || '' }}",
+              "type": "string"
+            },
+            {
+              "id": "assign-iban",
+              "name": "iban",
+              "value": "={{ $json.body?.iban || $json.iban || '' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "rl-normalize",
+      "name": "Normalize Invoice Input",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        260,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://global-transit-authority.org/mcp",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Accept",
+              "value": "application/json, text/event-stream"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'rl_verify_counterparty', arguments: Object.assign({ domain: $json.vendor_domain, legal_name: $json.legal_name, include_signature: true }, $json.vat ? { vat: $json.vat } : {}, $json.iban ? { iban: $json.iban } : {}) } }) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "rl-http",
+      "name": "Verify Counterparty (RegistryLens)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        500,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $('Normalize Invoice Input').first().json;\nconst rpc = $input.first().json;\nconst rawText = rpc?.result?.content?.[0]?.text || '{}';\nconst report = typeof rawText === 'string' ? JSON.parse(rawText) : rawText;\n\nconst verdict = report.verdict || 'REVIEW';\nconst riskScore = typeof report.risk_score === 'number' ? report.risk_score : 100;\nconst confidence = report.confidence || 'unknown';\nconst reasonCodes = Array.isArray(report.reason_codes) ? report.reason_codes : [];\nconst receiptId = report.signed_receipt?.receipt_id || 'none';\nconst domainAgeYears = report.checks?.rdap?.age_years ?? 'unknown';\nconst dmarc = report.checks?.dns_tls?.dmarc_policy || 'unknown';\n\nconst shouldHold = verdict !== 'ALLOW' || riskScore >= 30;\nconst statusTag = shouldHold ? 'HOLD FOR REVIEW' : 'CLEAR TO PAY';\nconst amountLine = input.invoice_amount ? (input.invoice_amount + ' ' + input.currency) : 'Not specified';\n\nconst lines = [\n  '[' + statusTag + '] Pre-payment check for ' + input.legal_name + ' (' + input.vendor_domain + ')',\n  'Invoice amount: ' + amountLine,\n  'Verdict: ' + verdict + ' | Risk score: ' + riskScore + '/100 | Confidence: ' + confidence,\n  'Domain age: ' + domainAgeYears + ' years | DMARC: ' + dmarc,\n  reasonCodes.length ? ('Flags: ' + reasonCodes.join(', ')) : 'Flags: none',\n  'Signed receipt: ' + receiptId + ' (Ed25519)'\n];\n\nreturn [{\n  json: {\n    vendor_domain: input.vendor_domain,\n    legal_name: input.legal_name,\n    invoice_amount: input.invoice_amount,\n    currency: input.currency,\n    verdict,\n    risk_score: riskScore,\n    confidence,\n    reason_codes: reasonCodes,\n    receipt_id: receiptId,\n    should_hold: shouldHold,\n    slack_text: lines.join('\\n')\n  }\n}];"
+      },
+      "id": "rl-code",
+      "name": "Evaluate Payment Risk",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        740,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "rl-cond-hold",
+              "leftValue": "={{ $json.should_hold }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "rl-if",
+      "name": "Hold or Review Required?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        980,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "#ap-approvals",
+          "mode": "name"
+        },
+        "text": "={{ $json.slack_text }}",
+        "otherOptions": {}
+      },
+      "id": "rl-slack-hold",
+      "name": "Post Hold Gate to Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        1240,
+        -60
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "#ap-approvals",
+          "mode": "name"
+        },
+        "text": "={{ $json.slack_text }}",
+        "otherOptions": {}
+      },
+      "id": "rl-slack-clear",
+      "name": "Post Clear Verdict to Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        1240,
+        140
+      ]
+    }
+  ],
+  "connections": {
+    "Invoice Webhook": {
+      "main": [
+        [
+          {
+            "node": "Normalize Invoice Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Invoice Input": {
+      "main": [
+        [
+          {
+            "node": "Verify Counterparty (RegistryLens)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Counterparty (RegistryLens)": {
+      "main": [
+        [
+          {
+            "node": "Evaluate Payment Risk",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluate Payment Risk": {
+      "main": [
+        [
+          {
+            "node": "Hold or Review Required?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Hold or Review Required?": {
+      "main": [
+        [
+          {
+            "node": "Post Hold Gate to Slack",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Post Clear Verdict to Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [
+    {
+      "name": "security"
+    },
+    {
+      "name": "finance"
+    },
+    {
+      "name": "kyb"
+    },
+    {
+      "name": "slack"
+    }
+  ]
+}
