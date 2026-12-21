@@ -1,152 +1,180 @@
 {
-  "name": "RegistryLens Pre-Payment Counterparty Slack Gate",
+  "name": "RegistryLens Multi-Branch AP Payment Firewall",
   "nodes": [
     {
       "parameters": {
-        "content": "## RegistryLens Pre-Payment Counterparty Slack Gate\n\nVerify any vendor domain before releasing an invoice payout. Calls RegistryLens (`rl_verify_counterparty`) for RDAP domain age, DNS/SPF/DMARC/TLS, sanctions, VAT/IBAN checks, and an Ed25519 signed receipt, then routes to a Hold or Clear message in Slack.\n\n### 1-Minute Setup\n1. Import this workflow into n8n.\n2. **Keyless trial works immediately:** `https://global-transit-authority.org/mcp` gives 15 free calls per IP per UTC day with no API key.\n3. **Higher volume (optional):** Mint a free Bearer key with `POST https://global-transit-authority.org/keys/self-serve` (or use a paid key) and add header `Authorization: Bearer YOUR_KEY` in the **Verify Counterparty (RegistryLens)** node.\n4. Connect your Slack credential in the two Slack nodes and set your `#ap-approvals` channel.\n5. Send a POST request to the Webhook URL with `{ \"vendor_domain\": \"stripe.com\", \"legal_name\": \"Stripe\", \"invoice_amount\": 14500, \"currency\": \"EUR\" }`.",
-        "height": 360,
-        "width": 440,
+        "content": "## AP Payment Firewall with RegistryLens\n\nScreen every vendor invoice before releasing funds. This workflow runs a live counterparty check, cryptographically verifies the returned Ed25519 receipt against RegistryLens's pinned issuer key, routes ALLOW / REVIEW / BLOCK decisions to Slack and the calling ERP webhook, writes an immutable audit row to Google Sheets, and fails closed on any error.\n\n### Setup\n1. Mint a free API key with `POST https://global-transit-authority.org/keys/self-serve` (or use a paid key) and replace `REPLACE_WITH_REGISTRYLENS_API_KEY` in the **Verify Counterparty (RegistryLens)** node header. Receipt verification (`/v1/receipts/verify`) works keyless.\n2. Connect your Slack and Google Sheets credentials.\n3. Click **Test workflow** to run the 1-click sample invoice, or POST JSON to `/webhook/ap-invoice-gate`.",
+        "height": 340,
+        "width": 540,
         "color": 4
       },
       "id": "rl-sticky-overview",
-      "name": "Overview and Setup",
+      "name": "AP Payment Firewall with RegistryLens",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
-        -460,
-        -140
+        -20,
+        -640
       ]
     },
     {
       "parameters": {
-        "content": "### Pipeline Flow\n1. **Invoice Webhook** receives vendor details.\n2. **Verify Counterparty** calls RegistryLens Streamable HTTP `/mcp`.\n3. **Evaluate Payment Risk** parses the JSON-RPC response and receipt ID.\n4. **Hold or Review Required?** splits high-risk or non-ALLOW verdicts from clean payouts.",
-        "height": 180,
-        "width": 680,
-        "color": 6
+        "content": "## Step 1 & 2: Counterparty Check + Ed25519 Pinned-Key Verification\n\n1. **Normalize & Validate Invoice** extracts invoice fields and rejects malformed payloads directly to the fail-closed error path.\n2. **Verify Counterparty (RegistryLens)** calls `POST /v1/counterparty/verify` for RDAP domain age, DNS/SPF/DMARC/TLS, EU VIES VAT, IBAN mod-97, GLEIF LEI, and OFAC/UK/UN sanctions screening, returning an Ed25519 signed receipt.\n3. **Verify Ed25519 Receipt** calls `POST /v1/receipts/verify` and **Pinned-Key Receipt Gate** requires both `data.valid === true` and `data.issuer_key_pinned === true`.\n\nWhy `issuer_key_pinned` matters: verifying the signature alone is not enough if an attacker substitutes their own key. Pinning confirms the receipt was signed by RegistryLens's authoritative key before any payout decision is trusted.",
+        "height": 340,
+        "width": 840,
+        "color": 5
       },
-      "id": "rl-sticky-flow",
-      "name": "Workflow Notes",
+      "id": "rl-sticky-verify",
+      "name": "Step 1 & 2: Counterparty Check + Ed25519 Pinned-Key Verification",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
-        40,
-        -240
+        560,
+        -640
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Step 3: ALLOW / REVIEW / BLOCK Routing & Fail-Closed Error Path\n\n- **ALLOW**: Posts approval notice to `#ap-approvals` and returns HTTP 200 JSON.\n- **REVIEW**: Escalates to `#finance-review` and returns HTTP 202 JSON. Any unrecognized verdict falls back to REVIEW so nothing auto-approves.\n- **BLOCK**: Posts critical alert to `#security-alerts` and returns HTTP 403 JSON.\n- **Fail-Closed Error Path** (bottom): Catches malformed payloads, API timeouts or HTTP errors, invalid signatures, and `issuer_key_pinned !== true`. Holds payment safely, alerts `#security-alerts`, and returns HTTP 502 JSON.",
+        "height": 340,
+        "width": 780,
+        "color": 3
+      },
+      "id": "rl-sticky-routing",
+      "name": "Step 3: ALLOW / REVIEW / BLOCK Routing & Fail-Closed Error Path",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1440,
+        -640
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Step 4: Immutable Audit Log\n\nEvery verified decision (ALLOW, REVIEW, BLOCK) appends a normalized row to Google Sheets (`AuditLog` tab) with:\n`timestamp`, `invoice_id`, `vendor_name`, `amount`, `currency`, `verdict`, `risk_score`, `receipt_id`, `issuer_key_pinned`, `summary`.\n\n### Credential Checklist\n- **Slack**: Set your channels (`#ap-approvals`, `#finance-review`, `#security-alerts`).\n- **Google Sheets**: Replace `REPLACE_WITH_GOOGLE_SHEET_ID` with your spreadsheet ID and create a sheet tab named `AuditLog` with the 10 header columns above.",
+        "height": 340,
+        "width": 560,
+        "color": 6
+      },
+      "id": "rl-sticky-audit",
+      "name": "Step 4: Immutable Audit Log",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2260,
+        -640
       ]
     },
     {
       "parameters": {
         "httpMethod": "POST",
-        "path": "registrylens-payment-gate",
-        "responseMode": "onReceived",
+        "path": "ap-invoice-gate",
+        "responseMode": "responseNode",
         "options": {}
       },
-      "id": "rl-webhook",
-      "name": "Invoice Webhook",
+      "id": "rl-trigger-webhook",
+      "name": "Invoice Intake Webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
       "position": [
-        40,
-        40
+        0,
+        0
       ],
-      "webhookId": "registrylens-payment-gate"
+      "webhookId": "ap-invoice-gate"
+    },
+    {
+      "parameters": {},
+      "id": "rl-trigger-manual",
+      "name": "Test with Sample Invoice",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        240
+      ]
     },
     {
       "parameters": {
         "assignments": {
           "assignments": [
             {
-              "id": "assign-domain",
+              "id": "sample-invoice-id",
+              "name": "invoice_id",
+              "value": "INV-2026-10482",
+              "type": "string"
+            },
+            {
+              "id": "sample-vendor-name",
+              "name": "vendor_name",
+              "value": "Stripe Technology Europe Limited",
+              "type": "string"
+            },
+            {
+              "id": "sample-country-code",
+              "name": "country_code",
+              "value": "IE",
+              "type": "string"
+            },
+            {
+              "id": "sample-vat",
+              "name": "vat_or_reg_id",
+              "value": "IE3206488LH",
+              "type": "string"
+            },
+            {
+              "id": "sample-domain",
               "name": "vendor_domain",
-              "value": "={{ $json.body?.vendor_domain || $json.vendor_domain || 'stripe.com' }}",
+              "value": "stripe.com",
               "type": "string"
             },
             {
-              "id": "assign-legal-name",
-              "name": "legal_name",
-              "value": "={{ $json.body?.legal_name || $json.legal_name || 'Stripe' }}",
+              "id": "sample-iban",
+              "name": "iban",
+              "value": "",
               "type": "string"
             },
             {
-              "id": "assign-amount",
-              "name": "invoice_amount",
-              "value": "={{ $json.body?.invoice_amount || $json.invoice_amount || 0 }}",
+              "id": "sample-amount",
+              "name": "amount",
+              "value": 14500,
               "type": "number"
             },
             {
-              "id": "assign-currency",
+              "id": "sample-currency",
               "name": "currency",
-              "value": "={{ $json.body?.currency || $json.currency || 'EUR' }}",
+              "value": "EUR",
               "type": "string"
             },
             {
-              "id": "assign-vat",
-              "name": "vat",
-              "value": "={{ $json.body?.vat || $json.vat || '' }}",
-              "type": "string"
-            },
-            {
-              "id": "assign-iban",
-              "name": "iban",
-              "value": "={{ $json.body?.iban || $json.iban || '' }}",
+              "id": "sample-requested-by",
+              "name": "requested_by",
+              "value": "ap-ops@company.com",
               "type": "string"
             }
           ]
         },
         "options": {}
       },
-      "id": "rl-normalize",
-      "name": "Normalize Invoice Input",
+      "id": "rl-sample-payload",
+      "name": "Sample Invoice Payload",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
         260,
-        40
+        240
       ]
     },
     {
       "parameters": {
-        "method": "POST",
-        "url": "https://global-transit-authority.org/mcp",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            {
-              "name": "Accept",
-              "value": "application/json, text/event-stream"
-            },
-            {
-              "name": "Content-Type",
-              "value": "application/json"
-            }
-          ]
-        },
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'rl_verify_counterparty', arguments: Object.assign({ domain: $json.vendor_domain, legal_name: $json.legal_name, include_signature: true }, $json.vat ? { vat: $json.vat } : {}, $json.iban ? { iban: $json.iban } : {}) } }) }}",
-        "options": {
-          "timeout": 30000
-        }
+        "jsCode": "const raw = $input.first().json;\nconst src = (raw && typeof raw.body === 'object' && raw.body !== null) ? raw.body : raw;\n\nconst str = (v) => (typeof v === 'string' ? v.trim() : '');\nconst cleanDomain = (d) => str(d).replace(/^https?:\\/\\//i, '').replace(/\\/.*$/, '').toLowerCase();\n\nconst invoice_id = str(src.invoice_id);\nconst vendor_name = str(src.vendor_name || src.legal_name);\nconst country_code = str(src.country_code || src.claimed_country).toUpperCase();\nconst vat_or_reg_id = str(src.vat_or_reg_id || src.vat);\nconst vendor_domain = cleanDomain(src.vendor_domain || src.domain);\nconst iban = str(src.iban).replace(/\\s+/g, '').toUpperCase();\nconst amountNum = Number(src.amount ?? src.invoice_amount);\nconst currency = (str(src.currency) || 'EUR').toUpperCase();\nconst requested_by = str(src.requested_by) || 'unspecified';\n\nconst errors = [];\nif (!invoice_id) errors.push('Missing invoice_id');\nif (!vendor_name && !vendor_domain) errors.push('Provide at least vendor_name or vendor_domain');\nif (!Number.isFinite(amountNum) || amountNum <= 0) errors.push('amount must be a positive number');\nif (country_code && !/^[A-Z]{2}$/.test(country_code)) errors.push('country_code must be a 2-letter ISO code');\n\nconst registrylens_payload = { include_signature: true };\nif (vendor_domain) registrylens_payload.domain = vendor_domain;\nif (vendor_name) registrylens_payload.legal_name = vendor_name;\nif (country_code && /^[A-Z]{2}$/.test(country_code)) registrylens_payload.claimed_country = country_code;\nif (vat_or_reg_id) registrylens_payload.vat = vat_or_reg_id;\nif (iban) registrylens_payload.iban = iban;\n\nreturn [{\n  json: {\n    invoice_id,\n    vendor_name,\n    country_code,\n    vat_or_reg_id,\n    vendor_domain,\n    iban,\n    amount: Number.isFinite(amountNum) ? amountNum : 0,\n    currency,\n    requested_by,\n    is_valid: errors.length === 0,\n    validation_errors: errors,\n    error_reason: errors.length ? ('Malformed invoice payload: ' + errors.join('; ')) : '',\n    registrylens_payload\n  }\n}];"
       },
-      "id": "rl-http",
-      "name": "Verify Counterparty (RegistryLens)",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [
-        500,
-        40
-      ]
-    },
-    {
-      "parameters": {
-        "jsCode": "const input = $('Normalize Invoice Input').first().json;\nconst rpc = $input.first().json;\nconst rawText = rpc?.result?.content?.[0]?.text || '{}';\nconst report = typeof rawText === 'string' ? JSON.parse(rawText) : rawText;\n\nconst verdict = report.verdict || 'REVIEW';\nconst riskScore = typeof report.risk_score === 'number' ? report.risk_score : 100;\nconst confidence = report.confidence || 'unknown';\nconst reasonCodes = Array.isArray(report.reason_codes) ? report.reason_codes : [];\nconst receiptId = report.signed_receipt?.receipt_id || 'none';\nconst domainAgeYears = report.checks?.rdap?.age_years ?? 'unknown';\nconst dmarc = report.checks?.dns_tls?.dmarc_policy || 'unknown';\n\nconst shouldHold = verdict !== 'ALLOW' || riskScore >= 30;\nconst statusTag = shouldHold ? 'HOLD FOR REVIEW' : 'CLEAR TO PAY';\nconst amountLine = input.invoice_amount ? (input.invoice_amount + ' ' + input.currency) : 'Not specified';\n\nconst lines = [\n  '[' + statusTag + '] Pre-payment check for ' + input.legal_name + ' (' + input.vendor_domain + ')',\n  'Invoice amount: ' + amountLine,\n  'Verdict: ' + verdict + ' | Risk score: ' + riskScore + '/100 | Confidence: ' + confidence,\n  'Domain age: ' + domainAgeYears + ' years | DMARC: ' + dmarc,\n  reasonCodes.length ? ('Flags: ' + reasonCodes.join(', ')) : 'Flags: none',\n  'Signed receipt: ' + receiptId + ' (Ed25519)'\n];\n\nreturn [{\n  json: {\n    vendor_domain: input.vendor_domain,\n    legal_name: input.legal_name,\n    invoice_amount: input.invoice_amount,\n    currency: input.currency,\n    verdict,\n    risk_score: riskScore,\n    confidence,\n    reason_codes: reasonCodes,\n    receipt_id: receiptId,\n    should_hold: shouldHold,\n    slack_text: lines.join('\\n')\n  }\n}];"
-      },
-      "id": "rl-code",
-      "name": "Evaluate Payment Risk",
+      "id": "rl-normalize-validate",
+      "name": "Normalize & Validate Invoice",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        740,
-        40
+        540,
+        120
       ]
     },
     {
@@ -160,8 +188,8 @@
           },
           "conditions": [
             {
-              "id": "rl-cond-hold",
-              "leftValue": "={{ $json.should_hold }}",
+              "id": "cond-payload-valid",
+              "leftValue": "={{ $json.is_valid }}",
               "rightValue": true,
               "operator": {
                 "type": "boolean",
@@ -174,12 +202,232 @@
         },
         "options": {}
       },
-      "id": "rl-if",
-      "name": "Hold or Review Required?",
+      "id": "rl-if-valid",
+      "name": "Payload Valid?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        980,
+        780,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://global-transit-authority.org/v1/counterparty/verify",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            },
+            {
+              "name": "Authorization",
+              "value": "Bearer REPLACE_WITH_REGISTRYLENS_API_KEY"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.registrylens_payload) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "rl-http-counterparty",
+      "name": "Verify Counterparty (RegistryLens)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1040,
+        40
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://global-transit-authority.org/v1/receipts/verify",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "Accept",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ receipt: $json.data?.signed_receipt || {} }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "rl-http-receipt",
+      "name": "Verify Ed25519 Receipt",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1300,
+        40
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-receipt-valid",
+              "leftValue": "={{ $json.data?.valid === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            },
+            {
+              "id": "cond-issuer-pinned",
+              "leftValue": "={{ $json.data?.issuer_key_pinned === true }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "rl-if-pinned",
+      "name": "Pinned-Key Receipt Gate",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1560,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const inv = $('Normalize & Validate Invoice').first().json;\nconst cpResp = $('Verify Counterparty (RegistryLens)').first().json;\nconst report = cpResp?.data || {};\nconst rcpt = $input.first().json?.data || {};\n\nconst rawVerdict = String(report.verdict || 'REVIEW').toUpperCase();\nconst verdict = ['ALLOW', 'REVIEW', 'BLOCK'].includes(rawVerdict) ? rawVerdict : 'REVIEW';\nconst risk_score = typeof report.risk_score === 'number' ? report.risk_score : 100;\nconst confidence = report.confidence || 'unknown';\nconst reason_codes = Array.isArray(report.reason_codes) ? report.reason_codes : [];\nconst receipt_id = rcpt.receipt_id || report.signed_receipt?.receipt_id || 'none';\nconst issuer_key_pinned = rcpt.issuer_key_pinned === true;\nconst domainAge = report.checks?.rdap?.age_years ?? 'unknown';\nconst dmarc = report.checks?.dns_tls?.dmarc_policy || 'unknown';\nconst timestamp = new Date().toISOString();\n\nconst flagsText = reason_codes.length ? reason_codes.join(', ') : 'none';\nconst summary = 'Verdict ' + verdict + ', risk ' + risk_score + '/100, confidence ' + confidence + ', domain age ' + domainAge + 'y, DMARC ' + dmarc + ', flags: ' + flagsText;\n\nconst slackLines = [\n  '[' + verdict + '] Invoice ' + inv.invoice_id + ' | ' + (inv.vendor_name || inv.vendor_domain) + ' (' + (inv.vendor_domain || 'no domain') + ')',\n  'Amount: ' + inv.amount + ' ' + inv.currency + ' | Requested by: ' + inv.requested_by,\n  'Risk score: ' + risk_score + '/100 | Confidence: ' + confidence + ' | Flags: ' + flagsText,\n  'Domain age: ' + domainAge + ' years | DMARC: ' + dmarc,\n  'Ed25519 receipt: ' + receipt_id + ' | issuer_key_pinned: ' + String(issuer_key_pinned) + ' | kid: ' + (rcpt.kid || 'unknown')\n];\n\nreturn [{\n  json: {\n    timestamp,\n    invoice_id: inv.invoice_id,\n    vendor_name: inv.vendor_name,\n    vendor_domain: inv.vendor_domain,\n    country_code: inv.country_code,\n    vat_or_reg_id: inv.vat_or_reg_id,\n    amount: inv.amount,\n    currency: inv.currency,\n    requested_by: inv.requested_by,\n    verdict,\n    risk_score,\n    confidence,\n    reason_codes,\n    receipt_id,\n    issuer_key_pinned,\n    summary,\n    slack_text: slackLines.join('\\n')\n  }\n}];"
+      },
+      "id": "rl-assemble-context",
+      "name": "Assemble Decision Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1820,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "rule-allow",
+                    "leftValue": "={{ $json.verdict }}",
+                    "rightValue": "ALLOW",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "ALLOW"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "rule-review",
+                    "leftValue": "={{ $json.verdict }}",
+                    "rightValue": "REVIEW",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "REVIEW"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "rule-block",
+                    "leftValue": "={{ $json.verdict }}",
+                    "rightValue": "BLOCK",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "BLOCK"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "id": "rl-switch-verdict",
+      "name": "Route by Verdict",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        2080,
         40
       ]
     },
@@ -196,13 +444,30 @@
         "text": "={{ $json.slack_text }}",
         "otherOptions": {}
       },
-      "id": "rl-slack-hold",
-      "name": "Post Hold Gate to Slack",
+      "id": "rl-slack-allow",
+      "name": "Notify AP: Payment Approved",
       "type": "n8n-nodes-base.slack",
       "typeVersion": 2.2,
       "position": [
-        1240,
-        -60
+        2380,
+        -180
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'ALLOW', invoice_id: $('Assemble Decision Context').first().json.invoice_id, vendor_name: $('Assemble Decision Context').first().json.vendor_name, risk_score: $('Assemble Decision Context').first().json.risk_score, receipt_id: $('Assemble Decision Context').first().json.receipt_id, issuer_key_pinned: $('Assemble Decision Context').first().json.issuer_key_pinned }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "rl-respond-allow",
+      "name": "Respond 200 Approved",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2640,
+        -180
       ]
     },
     {
@@ -212,39 +477,396 @@
         "select": "channel",
         "channelId": {
           "__rl": true,
-          "value": "#ap-approvals",
+          "value": "#finance-review",
           "mode": "name"
         },
         "text": "={{ $json.slack_text }}",
         "otherOptions": {}
       },
-      "id": "rl-slack-clear",
-      "name": "Post Clear Verdict to Slack",
+      "id": "rl-slack-review",
+      "name": "Escalate to Finance: Manual Review Required",
       "type": "n8n-nodes-base.slack",
       "typeVersion": 2.2,
       "position": [
-        1240,
-        140
+        2380,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'REVIEW', invoice_id: $('Assemble Decision Context').first().json.invoice_id, vendor_name: $('Assemble Decision Context').first().json.vendor_name, risk_score: $('Assemble Decision Context').first().json.risk_score, reason_codes: $('Assemble Decision Context').first().json.reason_codes, receipt_id: $('Assemble Decision Context').first().json.receipt_id, issuer_key_pinned: $('Assemble Decision Context').first().json.issuer_key_pinned }) }}",
+        "options": {
+          "responseCode": 202
+        }
+      },
+      "id": "rl-respond-review",
+      "name": "Respond 202 Review",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2640,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "#security-alerts",
+          "mode": "name"
+        },
+        "text": "={{ $json.slack_text }}",
+        "otherOptions": {}
+      },
+      "id": "rl-slack-block",
+      "name": "CRITICAL: Payment Blocked",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        2380,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'BLOCK', invoice_id: $('Assemble Decision Context').first().json.invoice_id, vendor_name: $('Assemble Decision Context').first().json.vendor_name, risk_score: $('Assemble Decision Context').first().json.risk_score, reason_codes: $('Assemble Decision Context').first().json.reason_codes, receipt_id: $('Assemble Decision Context').first().json.receipt_id, issuer_key_pinned: $('Assemble Decision Context').first().json.issuer_key_pinned }) }}",
+        "options": {
+          "responseCode": 403
+        }
+      },
+      "id": "rl-respond-block",
+      "name": "Respond 403 Blocked",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2640,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "audit-ts",
+              "name": "timestamp",
+              "value": "={{ $json.timestamp }}",
+              "type": "string"
+            },
+            {
+              "id": "audit-inv",
+              "name": "invoice_id",
+              "value": "={{ $json.invoice_id }}",
+              "type": "string"
+            },
+            {
+              "id": "audit-vendor",
+              "name": "vendor_name",
+              "value": "={{ $json.vendor_name }}",
+              "type": "string"
+            },
+            {
+              "id": "audit-amount",
+              "name": "amount",
+              "value": "={{ $json.amount }}",
+              "type": "number"
+            },
+            {
+              "id": "audit-currency",
+              "name": "currency",
+              "value": "={{ $json.currency }}",
+              "type": "string"
+            },
+            {
+              "id": "audit-verdict",
+              "name": "verdict",
+              "value": "={{ $json.verdict }}",
+              "type": "string"
+            },
+            {
+              "id": "audit-score",
+              "name": "risk_score",
+              "value": "={{ $json.risk_score }}",
+              "type": "number"
+            },
+            {
+              "id": "audit-receipt",
+              "name": "receipt_id",
+              "value": "={{ $json.receipt_id }}",
+              "type": "string"
+            },
+            {
+              "id": "audit-pinned",
+              "name": "issuer_key_pinned",
+              "value": "={{ $json.issuer_key_pinned }}",
+              "type": "boolean"
+            },
+            {
+              "id": "audit-summary",
+              "name": "summary",
+              "value": "={{ $json.summary }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "rl-format-audit",
+      "name": "Format Audit Row",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2380,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "AuditLog",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "timestamp": "={{ $json.timestamp }}",
+            "invoice_id": "={{ $json.invoice_id }}",
+            "vendor_name": "={{ $json.vendor_name }}",
+            "amount": "={{ $json.amount }}",
+            "currency": "={{ $json.currency }}",
+            "verdict": "={{ $json.verdict }}",
+            "risk_score": "={{ $json.risk_score }}",
+            "receipt_id": "={{ $json.receipt_id }}",
+            "issuer_key_pinned": "={{ $json.issuer_key_pinned }}",
+            "summary": "={{ $json.summary }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "timestamp",
+              "displayName": "timestamp",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "invoice_id",
+              "displayName": "invoice_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "vendor_name",
+              "displayName": "vendor_name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "amount",
+              "displayName": "amount",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "currency",
+              "displayName": "currency",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "verdict",
+              "displayName": "verdict",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "risk_score",
+              "displayName": "risk_score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "receipt_id",
+              "displayName": "receipt_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "issuer_key_pinned",
+              "displayName": "issuer_key_pinned",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "boolean",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "summary",
+              "displayName": "summary",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "rl-sheets-audit",
+      "name": "Append Audit Log Row",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2640,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "let inv = {};\ntry { inv = $('Normalize & Validate Invoice').first().json || {}; } catch (e) {}\nconst incoming = $input.first().json || {};\n\nlet reason = incoming.error_reason || incoming.error?.message || incoming.message || '';\nif (!reason && incoming.data && (incoming.data.valid !== true || incoming.data.issuer_key_pinned !== true)) {\n  reason = 'Receipt verification failed (valid=' + String(incoming.data.valid) + ', issuer_key_pinned=' + String(incoming.data.issuer_key_pinned) + ', reason=' + String(incoming.data.reason || 'unknown') + ')';\n}\nif (!reason) reason = 'RegistryLens check or receipt verification failed; payment held fail-closed.';\n\nconst invoice_id = inv.invoice_id || 'unknown';\nconst vendor_name = inv.vendor_name || inv.vendor_domain || 'unknown';\nconst slack_text = [\n  '[HOLD / FAIL-CLOSED] AP Firewall error on invoice ' + invoice_id + ' (' + vendor_name + ')',\n  'Action: Payment held automatically. Do not release funds until verified.',\n  'Reason: ' + reason\n].join('\\n');\n\nreturn [{\n  json: {\n    status: 'HOLD_ERROR',\n    fail_closed: true,\n    invoice_id,\n    vendor_name,\n    reason,\n    slack_text\n  }\n}];"
+      },
+      "id": "rl-error-builder",
+      "name": "Build Fail-Closed Error",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1560,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "#security-alerts",
+          "mode": "name"
+        },
+        "text": "={{ $json.slack_text }}",
+        "otherOptions": {}
+      },
+      "id": "rl-slack-error",
+      "name": "AP Firewall Error: Payment Held Safely",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        1820,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'HOLD_ERROR', fail_closed: true, invoice_id: $('Build Fail-Closed Error').first().json.invoice_id, vendor_name: $('Build Fail-Closed Error').first().json.vendor_name, reason: $('Build Fail-Closed Error').first().json.reason }) }}",
+        "options": {
+          "responseCode": 502
+        }
+      },
+      "id": "rl-respond-error",
+      "name": "Respond 502 Fail-Closed",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2080,
+        480
       ]
     }
   ],
   "connections": {
-    "Invoice Webhook": {
+    "Invoice Intake Webhook": {
       "main": [
         [
           {
-            "node": "Normalize Invoice Input",
+            "node": "Normalize & Validate Invoice",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Normalize Invoice Input": {
+    "Test with Sample Invoice": {
+      "main": [
+        [
+          {
+            "node": "Sample Invoice Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sample Invoice Payload": {
+      "main": [
+        [
+          {
+            "node": "Normalize & Validate Invoice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize & Validate Invoice": {
+      "main": [
+        [
+          {
+            "node": "Payload Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Payload Valid?": {
       "main": [
         [
           {
             "node": "Verify Counterparty (RegistryLens)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Fail-Closed Error",
             "type": "main",
             "index": 0
           }
@@ -255,36 +877,179 @@
       "main": [
         [
           {
-            "node": "Evaluate Payment Risk",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Evaluate Payment Risk": {
-      "main": [
-        [
-          {
-            "node": "Hold or Review Required?",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Hold or Review Required?": {
-      "main": [
-        [
-          {
-            "node": "Post Hold Gate to Slack",
+            "node": "Verify Ed25519 Receipt",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Post Clear Verdict to Slack",
+            "node": "Build Fail-Closed Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Ed25519 Receipt": {
+      "main": [
+        [
+          {
+            "node": "Pinned-Key Receipt Gate",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Fail-Closed Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pinned-Key Receipt Gate": {
+      "main": [
+        [
+          {
+            "node": "Assemble Decision Context",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Fail-Closed Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Assemble Decision Context": {
+      "main": [
+        [
+          {
+            "node": "Route by Verdict",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Verdict": {
+      "main": [
+        [
+          {
+            "node": "Notify AP: Payment Approved",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Format Audit Row",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Escalate to Finance: Manual Review Required",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Format Audit Row",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "CRITICAL: Payment Blocked",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Format Audit Row",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Escalate to Finance: Manual Review Required",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Format Audit Row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify AP: Payment Approved": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 Approved",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Escalate to Finance: Manual Review Required": {
+      "main": [
+        [
+          {
+            "node": "Respond 202 Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "CRITICAL: Payment Blocked": {
+      "main": [
+        [
+          {
+            "node": "Respond 403 Blocked",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Audit Row": {
+      "main": [
+        [
+          {
+            "node": "Append Audit Log Row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Fail-Closed Error": {
+      "main": [
+        [
+          {
+            "node": "AP Firewall Error: Payment Held Safely",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AP Firewall Error: Payment Held Safely": {
+      "main": [
+        [
+          {
+            "node": "Respond 502 Fail-Closed",
             "type": "main",
             "index": 0
           }
@@ -312,6 +1077,9 @@
     },
     {
       "name": "slack"
+    },
+    {
+      "name": "compliance"
     }
   ]
 }

@@ -43,12 +43,12 @@ Optional: set `OPEN_AGENTS_API_KEY` in your environment to use a paid or self-se
 
 ## 4. n8n Workflow (Ready to Import)
 
-Import [`n8n/registrylens-pre-payment-slack-gate.json`](n8n/registrylens-pre-payment-slack-gate.json) into n8n (**Workflows -> Import from File**) to run a pre-payment counterparty Slack gate:
+Import [`n8n/registrylens-pre-payment-slack-gate.json`](n8n/registrylens-pre-payment-slack-gate.json) into n8n (**Workflows -> Import from File**) to run a multi-branch AP payment firewall:
 
-1. Receives vendor domain, legal name, invoice amount, and optional VAT/IBAN via Webhook.
-2. Calls `rl_verify_counterparty` on `https://global-transit-authority.org/mcp` (keyless trial works out of the box; 15 calls/IP/UTC-day).
-3. Evaluates `verdict`, `risk_score`, and Ed25519 receipt ID, then routes Hold/Review or Clear verdicts to Slack.
-4. For higher volume, mint a free Bearer key via `POST https://global-transit-authority.org/keys/self-serve` and add an `Authorization: Bearer YOUR_KEY` header in the HTTP Request node.
+1. **Invoice Intake:** Accepts live ERP/AP requests via `POST /webhook/ap-invoice-gate` or runs immediately with the built-in 1-click sample invoice trigger.
+2. **Counterparty Check + Ed25519 Pinned-Key Verification:** Normalizes and validates invoice fields, calls `POST https://global-transit-authority.org/v1/counterparty/verify` (using a free self-serve or paid Bearer key), then verifies the returned signed receipt at `POST https://global-transit-authority.org/v1/receipts/verify` (keyless) and enforces `data.valid === true` and `data.issuer_key_pinned === true`.
+3. **ALLOW / REVIEW / BLOCK Routing:** Routes verified verdicts to dedicated Slack channels (`#ap-approvals`, `#finance-review`, `#security-alerts`) and returns HTTP 200, 202, or 403 JSON to the calling webhook. Unknown verdicts fall back to REVIEW so nothing auto-approves.
+4. **Audit Log & Fail-Closed Error Path:** Appends every verified decision to Google Sheets (`AuditLog` tab) and routes malformed payloads, API errors, or unpinned receipts to a fail-closed Slack alert and HTTP 502 response.
 
 ## Verified Live Output (2026-12-20)
 
@@ -79,4 +79,4 @@ Captured live from `rl_verify_counterparty` via `python example.py` (full payloa
 - `.cursor/mcp.json` - Cursor Streamable HTTP MCP configuration
 - `example.py` - Minimal Python `httpx` client for `https://global-transit-authority.org/mcp`
 - `sample_output.json` - Full live JSON response captured on 2026-12-20
-- `n8n/registrylens-pre-payment-slack-gate.json` - Ready-to-import n8n pre-payment Slack gate workflow
+- `n8n/registrylens-pre-payment-slack-gate.json` - Ready-to-import n8n multi-branch AP payment firewall workflow
