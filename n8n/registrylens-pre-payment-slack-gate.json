@@ -3,66 +3,98 @@
   "nodes": [
     {
       "parameters": {
-        "content": "## AP Payment Firewall with RegistryLens\n\nScreen every vendor invoice before releasing funds. This workflow runs a live counterparty check, cryptographically verifies the returned Ed25519 receipt against RegistryLens's pinned issuer key, routes ALLOW / REVIEW / BLOCK decisions to Slack and the calling ERP webhook, writes an immutable audit row to Google Sheets, and fails closed on any error.\n\n### Setup\n1. Mint a free API key with `POST https://global-transit-authority.org/keys/self-serve` (or use a paid key) and replace `REPLACE_WITH_REGISTRYLENS_API_KEY` in the **Verify Counterparty (RegistryLens)** node header. Receipt verification (`/v1/receipts/verify`) works keyless.\n2. Connect your Slack and Google Sheets credentials.\n3. Click **Test workflow** to run the 1-click sample invoice, or POST JSON to `/webhook/ap-invoice-gate`.",
-        "height": 340,
-        "width": 540,
-        "color": 4
+        "content": "## AP Payment Firewall with RegistryLens\n\nScreen vendor invoices before releasing funds. This workflow runs a live counterparty check, cryptographically verifies the returned Ed25519 receipt, routes ALLOW / REVIEW / BLOCK outcomes, and writes an audit row.\n\n### Setup (3 steps)\n1. **RegistryLens API Key:** Claim a free key via `POST https://global-transit-authority.org/keys/self-serve` and add an HTTP Header Auth credential (`Authorization: Bearer <your-key>`).\n2. **Slack & Google Sheets:** Connect your Slack and Google Sheets credentials and pick your target channels and `AuditLog` spreadsheet.\n3. **Test:** Click **Test workflow** to run the sample invoice, or send a JSON POST to the Webhook URL.",
+        "height": 760,
+        "width": 440,
+        "color": 7
       },
       "id": "rl-sticky-overview",
-      "name": "AP Payment Firewall with RegistryLens",
+      "name": "Overview & Setup",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
-        -20,
-        -640
+        -520,
+        -240
       ]
     },
     {
       "parameters": {
-        "content": "## Step 1 & 2: Counterparty Check + Ed25519 Pinned-Key Verification\n\n1. **Normalize & Validate Invoice** extracts invoice fields and rejects malformed payloads directly to the fail-closed error path.\n2. **Verify Counterparty (RegistryLens)** calls `POST /v1/counterparty/verify` for RDAP domain age, DNS/SPF/DMARC/TLS, EU VIES VAT, IBAN mod-97, GLEIF LEI, and OFAC/UK/UN sanctions screening, returning an Ed25519 signed receipt.\n3. **Verify Ed25519 Receipt** calls `POST /v1/receipts/verify` and **Pinned-Key Receipt Gate** requires both `data.valid === true` and `data.issuer_key_pinned === true`.\n\nWhy `issuer_key_pinned` matters: verifying the signature alone is not enough if an attacker substitutes their own key. Pinning confirms the receipt was signed by RegistryLens's authoritative key before any payout decision is trusted.",
-        "height": 340,
-        "width": 840,
+        "content": "### 1. Invoice Intake & Validation\n- Accepts live vendor invoices via Webhook or a 1-click sample payload.\n- Normalizes fields and rejects incomplete payloads before any external call.",
+        "height": 600,
+        "width": 980,
+        "color": 4
+      },
+      "id": "rl-sticky-intake",
+      "name": "1. Invoice Intake & Validation",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -180
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### 2. Counterparty Screening & Ed25519 Receipt Gate\n- Calls RegistryLens `POST /v1/counterparty/verify` for sanctions, VAT/IBAN, and domain checks.\n- Verifies the signed receipt via keyless `POST /v1/receipts/verify` and requires `data.valid === true` and `data.issuer_key_pinned === true`.",
+        "height": 440,
+        "width": 1280,
         "color": 5
       },
       "id": "rl-sticky-verify",
-      "name": "Step 1 & 2: Counterparty Check + Ed25519 Pinned-Key Verification",
+      "name": "2. Counterparty Screening & Ed25519 Receipt Gate",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
-        560,
-        -640
+        980,
+        -180
       ]
     },
     {
       "parameters": {
-        "content": "## Step 3: ALLOW / REVIEW / BLOCK Routing & Fail-Closed Error Path\n\n- **ALLOW**: Posts approval notice to `#ap-approvals` and returns HTTP 200 JSON.\n- **REVIEW**: Escalates to `#finance-review` and returns HTTP 202 JSON. Any unrecognized verdict falls back to REVIEW so nothing auto-approves.\n- **BLOCK**: Posts critical alert to `#security-alerts` and returns HTTP 403 JSON.\n- **Fail-Closed Error Path** (bottom): Catches malformed payloads, API timeouts or HTTP errors, invalid signatures, and `issuer_key_pinned !== true`. Holds payment safely, alerts `#security-alerts`, and returns HTTP 502 JSON.",
-        "height": 340,
-        "width": 780,
+        "content": "### 3. ALLOW / REVIEW / BLOCK Routing\n- **ALLOW (200):** Notifies AP Slack and approves payment.\n- **REVIEW (202):** Escalates to Finance for manual sign-off.\n- **BLOCK (403):** Sends a critical alert and blocks payout.",
+        "height": 780,
+        "width": 520,
         "color": 3
       },
       "id": "rl-sticky-routing",
-      "name": "Step 3: ALLOW / REVIEW / BLOCK Routing & Fail-Closed Error Path",
+      "name": "3. Verdict Routing Branches",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
-        1440,
-        -640
+        2320,
+        -360
       ]
     },
     {
       "parameters": {
-        "content": "## Step 4: Immutable Audit Log\n\nEvery verified decision (ALLOW, REVIEW, BLOCK) appends a normalized row to Google Sheets (`AuditLog` tab) with:\n`timestamp`, `invoice_id`, `vendor_name`, `amount`, `currency`, `verdict`, `risk_score`, `receipt_id`, `issuer_key_pinned`, `summary`.\n\n### Credential Checklist\n- **Slack**: Set your channels (`#ap-approvals`, `#finance-review`, `#security-alerts`).\n- **Google Sheets**: Replace `REPLACE_WITH_GOOGLE_SHEET_ID` with your spreadsheet ID and create a sheet tab named `AuditLog` with the 10 header columns above.",
-        "height": 340,
-        "width": 560,
-        "color": 6
+        "content": "### 4. Fail-Closed Error Path\n- Catches malformed payloads, API failures, or unpinned/invalid Ed25519 receipts.\n- Alerts Slack and returns HTTP 502 so unverified invoices are never approved.",
+        "height": 360,
+        "width": 760,
+        "color": 1
       },
-      "id": "rl-sticky-audit",
-      "name": "Step 4: Immutable Audit Log",
+      "id": "rl-sticky-errors",
+      "name": "4. Fail-Closed Error Path",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
-        2260,
-        -640
+        1500,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "content": "### 5. Immutable Audit Log\n- Appends every verdict, risk score, receipt ID, and timestamp to Google Sheets.",
+        "height": 300,
+        "width": 520,
+        "color": 6
+      },
+      "id": "rl-sticky-audit",
+      "name": "5. Immutable Audit Log",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2320,
+        440
       ]
     },
     {
@@ -622,7 +654,7 @@
       "typeVersion": 3.4,
       "position": [
         2380,
-        480
+        580
       ]
     },
     {
@@ -754,7 +786,7 @@
       "typeVersion": 4.5,
       "position": [
         2640,
-        480
+        580
       ]
     },
     {
